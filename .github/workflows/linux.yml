@@ -58,9 +58,9 @@ jobs:
           test "$(stat -c %s out_fast/sample.gba)" = "33554432"
           test "$(stat -c %s out_best/sample.gba)" = "33554432"
           GBA_LIBGSM=/usr/lib/x86_64-linux-gnu/libgsm.so.1 \
-            python ../../../tools/verify_pc.py --rom out_fast/sample.gba --stats out_fast/sample.json
+            python ../../tools/verify_pc.py --rom out_fast/sample.gba --stats out_fast/sample.json
           GBA_LIBGSM=/usr/lib/x86_64-linux-gnu/libgsm.so.1 \
-            python ../../../tools/verify_pc.py --rom out_best/sample.gba --stats out_best/sample.json
+            python ../../tools/verify_pc.py --rom out_best/sample.gba --stats out_best/sample.json
           python - <<'PY'
           import json
           for name, mode in [("out_fast/sample.json", "budget"), ("out_best/sample.json", "mixed_lambda")]:
