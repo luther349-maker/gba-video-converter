@@ -121,7 +121,7 @@ def main() -> int:
                     help="audio.bin to place in the ROM (default: first candidate dir or build/audio.bin)")
     ap.add_argument("--rom-size", type=parse_size, default=parse_size("32M"))
     ap.add_argument("--reserve", type=parse_size, default=parse_size("32K"))
-    ap.add_argument("--title", default="OVERLORD-13")
+    ap.add_argument("--title", default="GBA VIDEO")
     ap.add_argument("--payload-dir", default=str(ROOT / "build"))
     ap.add_argument("--cross", default=os.environ.get("CROSS", "arm-none-eabi-"))
     ap.add_argument("--firmware-template", default=os.environ.get("GBA_FIRMWARE_TEMPLATE"),

@@ -1,0 +1,96 @@
+name: Windows portable build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Set up Python (build helper and verifier)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install MinGW-w64 gcc for native DLLs
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Build portable Windows zip
+        shell: bash
+        env:
+          PYTHON_TOOL: python
+          MINGW_CC: gcc
+        run: |
+          MSYS2_ROOT="$(cygpath -u '${{ steps.msys2.outputs.msys2-location }}')"
+          export PATH="$MSYS2_ROOT/ucrt64/bin:$PATH"
+          bash tools/build_windows.sh
+
+      - name: Smoke-test portable package
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf build/win-test && mkdir -p build/win-test
+          cd build/win-test
+          python -m zipfile -e ../../dist/gba-video-converter-win64.zip .
+          cd gba-video-converter-win64
+          ls -la
+          ./python/python.exe -c "import sys; sys.path.insert(0,'encoder'); import vcodec; assert vcodec._FAST_LIB is not None, 'fastcodec.dll not loaded'; assert vcodec.find_libgsm(), 'libgsm.dll not found'; print('native helpers OK')"
+          ./ffmpeg.exe -hide_banner -loglevel error -y \
+            -f lavfi -i testsrc2=size=320x240:rate=30:duration=4 \
+            -f lavfi -i sine=frequency=440:sample_rate=48000:duration=4 \
+            -c:v mpeg4 -q:v 4 -c:a aac -b:a 96k -shortest sample.mp4
+          ./gba-video-converter.exe --cli -i sample.mp4 -o out_fast --title "WIN FAST" --fast | tee fast.log
+          ./gba-video-converter.exe --cli -i sample.mp4 -o out_best --title "WIN BEST" --max-quality | tee best.log
+          grep -q "Python: .*gba-video-converter-win64.*python.exe" fast.log
+          test "$(stat -c %s out_fast/sample.gba)" = "33554432"
+          test "$(stat -c %s out_best/sample.gba)" = "33554432"
+          export GBA_LIBGSM="$(cygpath -w "$PWD/lib/libgsm.dll")"
+          ./python/python.exe ../../../tools/verify_pc.py --rom out_fast/sample.gba --stats out_fast/sample.json
+          ./python/python.exe ../../../tools/verify_pc.py --rom out_best/sample.gba --stats out_best/sample.json
+          ./python/python.exe - <<'PY'
+          import json
+          for name, mode in [("out_fast/sample.json", "budget"), ("out_best/sample.json", "mixed_lambda")]:
+              st = json.load(open(name))
+              assert st["rate_control"] == mode, (name, st["rate_control"])
+              assert st["width"] == 240 and st["height"] == 160
+              assert st["frames"] > 0 and st["audio"]["bytes"] > 0
+              assert st["psnr_db_vs_source"] > 10.0
+              print(name, st["frames"], "frames", st["rate_control"], f"{st['psnr_db_vs_source']:.2f} dB")
+          PY
+
+      - name: Upload portable Windows zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: gba-video-converter-win64
+          path: dist/gba-video-converter-win64.zip
+          if-no-files-found: error
+
+      - name: Attach Windows zip to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "GBA Video Converter $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/gba-video-converter-win64.zip --clobber

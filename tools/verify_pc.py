@@ -37,7 +37,10 @@ LOGO = bytes([
 
 
 def decode_gsm(audio: bytes) -> np.ndarray:
-    lib = ctypes.CDLL("libgsm.so.1")
+    lib_path = vc.find_libgsm()
+    if lib_path is None:
+        raise RuntimeError("libgsm not found; set GBA_LIBGSM to the bundled libgsm library")
+    lib = vc.load_cdll(lib_path)
     lib.gsm_create.restype = ctypes.c_void_p
     lib.gsm_decode.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_short)]
     lib.gsm_destroy.argtypes = [ctypes.c_void_p]

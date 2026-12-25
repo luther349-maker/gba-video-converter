@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import ctypes.util
 import json
 import math
 import os
@@ -141,28 +140,7 @@ def gsm_frame_count(n_video_frames: int) -> int:
 
 
 def _find_libgsm() -> str | None:
-    candidates = []
-    env = os.environ.get("GBA_LIBGSM")
-    if env:
-        candidates.append(env)
-    candidates.extend([
-        str(ROOT / "lib" / "libgsm.so.1"),
-        str(ROOT / "lib" / "libgsm.so"),
-        "/usr/lib/libgsm.so.1",
-        "/usr/lib/x86_64-linux-gnu/libgsm.so.1",
-        "/usr/lib/aarch64-linux-gnu/libgsm.so.1",
-    ])
-    found = ctypes.util.find_library("gsm")
-    if found:
-        candidates.append(found)
-    for cand in candidates:
-        try:
-            ctypes.CDLL(cand)
-            return cand
-        except OSError:
-            continue
-    return None
-
+    return vc.find_libgsm()
 
 def encode_gsm_bytes(data: bytes, n_gsm: int, work: Path) -> bytes:
     """Encode 8 kHz signed 16-bit mono PCM to GSM 06.10 frames via libgsm."""
@@ -173,7 +151,7 @@ def encode_gsm_bytes(data: bytes, n_gsm: int, work: Path) -> bytes:
         run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", "8000", "-ac", "1",
              "-i", str(trim_path), "-c:a", "libgsm", "-f", "gsm", str(gsm_path)])
         return gsm_path.read_bytes()
-    lib = ctypes.CDLL(lib_path)
+    lib = vc.load_cdll(lib_path)
     lib.gsm_create.restype = ctypes.c_void_p
     lib.gsm_destroy.argtypes = [ctypes.c_void_p]
     lib.gsm_encode.argtypes = [
@@ -181,7 +159,7 @@ def encode_gsm_bytes(data: bytes, n_gsm: int, work: Path) -> bytes:
         ctypes.POINTER(ctypes.c_short),
         ctypes.POINTER(ctypes.c_ubyte),
     ]
-    lib.gsm_encode.restype = ctypes.c_int
+    lib.gsm_encode.restype = None
     state = lib.gsm_create()
     if not state:
         raise RuntimeError("libgsm gsm_create() failed")
@@ -192,8 +170,7 @@ def encode_gsm_bytes(data: bytes, n_gsm: int, work: Path) -> bytes:
         out = bytearray()
         for i in range(n_gsm):
             src[:] = pcm[i * vc.GSM_FRAME_SAMPLES:(i + 1) * vc.GSM_FRAME_SAMPLES].tolist()
-            if lib.gsm_encode(state, src, dst) != 0:
-                raise RuntimeError(f"libgsm gsm_encode() failed at frame {i}")
+            lib.gsm_encode(state, src, dst)
             out += bytes(dst)
         return bytes(out)
     finally:

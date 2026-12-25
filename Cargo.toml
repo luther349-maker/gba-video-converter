@@ -5,7 +5,10 @@ edition = "2021"
 description = "Simple GUI converter from video files to 32 MB GBA video ROMs"
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["glow", "x11", "default_fonts"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "x11"] }
 
 [profile.release]
 opt-level = 2

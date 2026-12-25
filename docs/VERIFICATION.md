@@ -56,6 +56,27 @@ python tools/verify_mgba.py --rom out/video.gba --stats out/video.json \
 - optional telemetry matches expected values (for example,
   `audio_underruns=0`).
 
+## Windows portable package CI
+
+`.github/workflows/windows.yml` builds the portable Windows zip on
+`windows-latest` and verifies the extracted package without installing
+anything else:
+
+- bundled `python/python.exe` loads both `encoder/fastcodec.dll` and
+  `lib/libgsm.dll`;
+- bundled `ffmpeg.exe` generates a synthetic 4-second MP4 with video and
+  audio;
+- `gba-video-converter.exe --cli --fast` and `--max-quality` each produce a
+  exactly 33,554,432-byte ROM using the packaged Python, ffmpeg, template,
+  and DLLs;
+- `tools/verify_pc.py` validates both ROMs, their stats, every GVX1 record,
+  and the GSM stream; stats confirm native 240×160 dimensions and the
+  expected `budget` / `mixed_lambda` rate-control modes.
+
+The packaged executable uses the static MSVC CRT and the DLLs use static
+MinGW runtime libraries, so the zip is portable to clean Windows x86_64
+machines.
+
 ## Test results (native 240×160, cadence 4)
 
 - **Full 23.83-minute episode** (1280×720 source):

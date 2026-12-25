@@ -29,7 +29,8 @@ these components and handle input splitting.
   (`loudnorm=I=-8:TP=-1.8:LRA=5`), and resampled with
   `aresample=16777216/924:resampler=soxr` to ≈18,157.16 Hz.
 - Python encodes 160-sample/33-byte GSM 06.10 frames through `libgsm` via
-  `ctypes` (with an ffmpeg `libgsm` fallback if `libgsm.so.1` is unavailable).
+  `ctypes` (bundled `lib/libgsm.so.1` on Linux, `lib/libgsm.dll` on Windows,
+  with an ffmpeg `libgsm` fallback if no libgsm is found).
 - Firmware decodes GSM in IWRAM to signed 8-bit FIFO samples with 2:1 linear
   interpolation at 36,314.32 Hz (`Timer 0` period 462 CPU cycles), producing
   608 FIFO bytes per display frame.
@@ -147,12 +148,13 @@ independent GOPs in parallel.
   `encoder/mix_gops.py` then selects the best candidate GOP per GOP via lower
   convex hulls and spends leftover bytes on the best marginal upgrade under
   the exact ROM budget, writing a normal GVX1 stream.
-- **Native CPU fast paths**: `encoder/fastcodec.c` (`libfastcodec.so` via
-  ctypes, pure-Python fallback) accelerates exact palette quantization,
-  per-tile motion SSD search, and greedy intra-candidate generation. Optional
+- **Native CPU fast paths**: `encoder/fastcodec.c` (`libfastcodec.so` on
+  Linux, `fastcodec.dll` on Windows, loaded via ctypes with a pure-Python
+  fallback) accelerates exact palette quantization, per-tile motion SSD
+  search, and greedy intra-candidate generation. On ELF targets optional
   AVX2/FMA runtime clones keep baseline x86-64 compatibility while preserving
-  bit-exact results. Target-frame FFTs are shared across all λ states, and
-  palette luma tables are cached.
+  bit-exact results; MinGW builds use portable baseline code. Target-frame
+  FFTs are shared across all λ states, and palette luma tables are cached.
 - **Quality stats**: JSON reports `psnr_db_vs_source` against the native
   240×160 source frames (5-bit palette expanded to 8-bit).
   `psnr_db_vs_120x80_source` is retained as a legacy alias with the same
@@ -186,6 +188,30 @@ independent GOPs in parallel.
 --multi-dir DIR               output directory for per-λ GOP streams/stats
 --reuse-frames --reuse-audio  reuse existing work files
 ```
+
+## Portable packaging
+
+The Linux AppImage layout puts the binary at `usr/bin/gba-video-converter`
+and resources under `usr/share/gba-converter/`; `AppRun` exports
+`GBA_CONVERTER_ROOT`, `GBA_PYTHON`, `PYTHONHOME`, and `PATH`.
+
+The Windows x86_64 zip is a flat extracted folder: the Rust executable,
+`ffmpeg.exe`, `ffprobe.exe`, `firmware_template.bin`, `encoder/`, `python/`,
+and `lib/libgsm.dll` all sit beside each other. `src/pipeline.rs` resolves
+resources from the executable directory, prepends that directory to `PATH`
+for child processes, finds the bundled standalone CPython (`python.exe` with
+`Lib/encodings/__init__.py`), passes `PYTHONHOME`, and sets
+`GBA_LIBGSM` to the bundled DLL. The executable is built with the static MSVC
+CRT (`.cargo/config.toml`), and the DLLs are linked with static MinGW runtime
+libraries, so the zip needs no Visual C++ redistributable or MSYS2 install.
+
+`tools/build_windows.sh` performs the packaging: Cargo release build, MinGW
+DLL builds (`fastcodec.dll` and GSM 1.0.22 `libgsm.dll`), static ffmpeg
+extraction, standalone CPython 3.12 with numpy/Pillow, and zip creation.
+`.github/workflows/windows.yml` runs that script on `windows-latest`, then
+smoke-tests Fast and Best conversions with the extracted zip and
+`tools/verify_pc.py`, uploads the zip artifact, and attaches it to `v*`
+GitHub releases.
 
 ## Best-mode performance notes
 

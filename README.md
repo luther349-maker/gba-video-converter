@@ -21,8 +21,9 @@ native 240×160 video and GSM audio.
   ROMs (`_part01.gba`, `_part02.gba`, ...).
 - **Fast and Best modes** — Fast is one greedy/RD pass; Best evaluates 8
   Lagrangian candidates per GOP and mixes the best GOPs under the ROM budget.
-- **Self-contained Linux AppImage** — Rust GUI/CLI, Python, numpy, Pillow,
-  ffmpeg, and the encoder are bundled.
+- **Portable Linux AppImage and Windows x86_64 zip** — Rust GUI/CLI, Python,
+  numpy, Pillow, ffmpeg, libgsm, and the encoder are bundled; nothing needs to
+  be installed on the target machine.
 - **No ARM toolchain needed at runtime** — ROMs are built by splicing payloads
   into the prebuilt `gba/firmware_template.bin`.
 
@@ -37,6 +38,16 @@ chmod +x gba-video-converter-x86_64.AppImage
 ./gba-video-converter-x86_64.AppImage
 ```
 
+On Windows, download `gba-video-converter-win64.zip`, extract it anywhere,
+and run `gba-video-converter.exe` from the extracted folder:
+
+```powershell
+.\gba-video-converter-win64\gba-video-converter.exe
+```
+
+Keep the extracted folder together; the executable finds its bundled Python,
+ffmpeg, encoder scripts, firmware template, and native DLLs beside itself.
+
 The GUI has input/output pickers, an editable ROM title (12 ASCII characters
 max), Fast/Best selection, Convert/Cancel, live progress and logs, and a final
 summary.
@@ -44,10 +55,20 @@ summary.
 ### Command line
 
 ```bash
+# Linux AppImage
 ./gba-video-converter-x86_64.AppImage --cli \
   -i "input-video.mp4" \
   -o output_dir \
   --title "MY VIDEO" \
+  --max-quality
+```
+
+```powershell
+# Windows portable build
+.\gba-video-converter-win64\gba-video-converter.exe --cli `
+  -i "input-video.mp4" `
+  -o output_dir `
+  --title "MY VIDEO" `
   --max-quality
 ```
 
@@ -99,6 +120,34 @@ This produces `dist/gba-video-converter-x86_64.AppImage`. See
 [`tools/build_appimage.sh`](tools/build_appimage.sh) for the exact bundled
 components.
 
+### Windows portable zip
+
+The Windows build is produced by GitHub Actions on `windows-latest`
+([`.github/workflows/windows.yml`](.github/workflows/windows.yml)). It builds
+the Rust executable with a static CRT, native `fastcodec.dll` and
+`libgsm.dll`, downloads static ffmpeg/ffprobe and standalone CPython 3.12 with
+numpy/Pillow, runs smoke tests, uploads the zip as a workflow artifact, and
+attaches it to a release for `v*` tags.
+
+To build locally on Windows (Git Bash, Rust/MSVC, MinGW-w64 gcc, Python 3):
+
+```bash
+export PATH="/c/msys64/mingw64/bin:$PATH"
+PYTHON_TOOL=python MINGW_CC=gcc bash tools/build_windows.sh
+```
+
+This writes `dist/gba-video-converter-win64.zip`. The zip layout is:
+
+```
+gba-video-converter-win64/
+  gba-video-converter.exe      Rust GUI/CLI
+  ffmpeg.exe, ffprobe.exe      static ffmpeg with libsoxr
+  firmware_template.bin        prebuilt GBA player firmware
+  encoder/                     Python encoder + fastcodec.dll
+  python/                      standalone CPython 3.12 + numpy + Pillow
+  lib/libgsm.dll               GSM 06.10 encoder
+```
+
 ### Local CLI development
 
 ```bash
@@ -142,15 +191,18 @@ src/pipeline.rs                Conversion pipeline, segmentation, best-mode mixi
 encoder/vcodec.py              GVX1 codec, palette training, PC decoder
 encoder/encode.py              ffmpeg -> GVX1 + GSM -> ROM payload
 encoder/mix_gops.py            Per-GOP multi-λ mixer and ROM builder
-encoder/fastcodec.c            Exact native CPU fast paths (AVX2/FMA clones)
+encoder/fastcodec.c            Exact native CPU fast paths (AVX2/FMA clones on ELF)
 encoder/firmware.py            Firmware template loader and payload packer
 gba/                           Native 240×160 player firmware and GSM decoder
 gba/firmware_template.bin      Prebuilt firmware used at runtime
+.github/workflows/windows.yml  GitHub CI: portable Windows zip + smoke tests
+tools/build_windows.sh         Portable Windows package builder
 tools/                         AppImage builder, template tool, verifiers
 docs/                          Architecture, stream format, and verification notes
 ```
 
 ## Credits
 
-The GSM 06.10 decoder in `gba/gsm/` is derived from Jutta Degener and Carsten
-Bormann's GSM library; see `gba/gsm/TOAST-COPYRIGHT.txt`.
+The GSM 06.10 decoder in `gba/gsm/` and the Windows `libgsm.dll` encoder are
+derived from Jutta Degener and Carsten Bormann's GSM library; see
+`gba/gsm/TOAST-COPYRIGHT.txt`.

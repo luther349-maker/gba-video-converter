@@ -23,6 +23,16 @@
 #define OP_INTRA8 6
 #define OP_INTRA16 7
 
+/* MinGW builds plain baseline x86-64 functions; ELF targets can use GCC/Clang
+ * target clones for runtime AVX2/FMA dispatch. */
+#if defined(_WIN32)
+#define GW_API __declspec(dllexport)
+#define GW_TARGET_CLONES(...)
+#else
+#define GW_API
+#define GW_TARGET_CLONES(...) __attribute__((target_clones(__VA_ARGS__)))
+#endif
+
 typedef struct {
     double dist;
     int32_t cost;
@@ -45,7 +55,7 @@ typedef struct {
 /* order with strict < preserves NumPy argmin tie-breaking.            */
 /* ------------------------------------------------------------------ */
 
-__attribute__((target_clones("default", "avx2")))
+GW_API GW_TARGET_CLONES("default", "avx2")
 void gw_quantize_frame(const uint8_t *rgb, int32_t n_pixels,
                        const uint8_t *pal_rgb, uint8_t *out)
 {
@@ -82,7 +92,7 @@ void gw_quantize_frame(const uint8_t *rgb, int32_t n_pixels,
 /* Exact per-tile shifted SSD search (matches _search_shifts_grid).    */
 /* ------------------------------------------------------------------ */
 
-void gw_search_shifts_grid(const uint8_t *target, const uint8_t *rec,
+GW_API void gw_search_shifts_grid(const uint8_t *target, const uint8_t *rec,
                            const int32_t *dist_tab,
                            int32_t min_dy, int32_t max_dy,
                            int32_t min_dx, int32_t max_dx,
@@ -186,7 +196,7 @@ static void set_candidate(FastCand *c, int cost, double dist, int op,
     c->has_out = has_out;
 }
 
-__attribute__((target_clones("default", "fma")))
+GW_API GW_TARGET_CLONES("default", "fma")
 void gw_intra_tile(const uint8_t *flat, const float *pal_rgb_f,
                    const int32_t *pal_dist, FastCandList *res)
 {
@@ -497,7 +507,7 @@ void gw_intra_tile(const uint8_t *flat, const float *pal_rgb_f,
     res->n = n;
 }
 
-int gw_fastcandlist_size(void)
+GW_API int gw_fastcandlist_size(void)
 {
     return (int)sizeof(FastCandList);
 }

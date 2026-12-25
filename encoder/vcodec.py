@@ -10,9 +10,11 @@ GVX1 is a tile-based interframe codec for the Game Boy Advance:
 from __future__ import annotations
 
 import ctypes
+import ctypes.util
 import math
 import os
 import struct
+import sys
 from dataclasses import dataclass
 from typing import Iterable, List, Optional, Sequence, Tuple
 
@@ -39,11 +41,37 @@ class _FastCandList(ctypes.Structure):
     _fields_ = [("n", ctypes.c_int32), ("c", _FastCand * 6)]
 
 
+def fastcodec_filename() -> str:
+    if sys.platform == "win32":
+        return "fastcodec.dll"
+    if sys.platform == "darwin":
+        return "libfastcodec.dylib"
+    return "libfastcodec.so"
+
+
+def load_cdll(path: str):
+    """Load a shared library, including sibling DLL dependencies on Windows."""
+    if os.name == "nt":
+        folder = os.path.dirname(os.path.abspath(path))
+        handle = None
+        if os.path.isdir(folder):
+            try:
+                handle = os.add_dll_directory(folder)
+            except (AttributeError, OSError):
+                handle = None
+        try:
+            return ctypes.CDLL(path)
+        finally:
+            if handle is not None:
+                handle.close()
+    return ctypes.CDLL(path)
+
+
 def _load_fastcodec():
     path = os.environ.get("GVX_FASTCODEC") or os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "libfastcodec.so")
+        os.path.dirname(os.path.abspath(__file__)), fastcodec_filename())
     try:
-        lib = ctypes.CDLL(path)
+        lib = load_cdll(path)
         lib.gw_fastcandlist_size.argtypes = []
         lib.gw_fastcandlist_size.restype = ctypes.c_int
         if lib.gw_fastcandlist_size() != ctypes.sizeof(_FastCandList):
@@ -69,6 +97,39 @@ def _load_fastcodec():
 
 _FAST_LIB = _load_fastcodec()
 _FAST_CAND_BUF = _FastCandList()
+
+
+def find_libgsm() -> Optional[str]:
+    """Locate libgsm (bundled DLL/so/dylib, env override, or system library)."""
+    candidates = []
+    env = os.environ.get("GBA_LIBGSM")
+    if env:
+        candidates.append(env)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for name in ("libgsm.dll", "gsm.dll", "libgsm.so.1", "libgsm.so", "libgsm.dylib"):
+        candidates.append(os.path.join(root, "lib", name))
+    if os.name != "nt":
+        candidates.extend([
+            "/usr/lib/libgsm.so.1",
+            "/usr/lib/x86_64-linux-gnu/libgsm.so.1",
+            "/usr/lib/aarch64-linux-gnu/libgsm.so.1",
+            "/usr/local/lib/libgsm.dylib",
+            "/opt/homebrew/lib/libgsm.dylib",
+        ])
+    found = ctypes.util.find_library("gsm")
+    if found:
+        candidates.append(found)
+    seen = set()
+    for cand in candidates:
+        if cand in seen:
+            continue
+        seen.add(cand)
+        try:
+            load_cdll(cand)
+            return cand
+        except OSError:
+            continue
+    return None
 
 W, H = 240, 160
 TILE = 8

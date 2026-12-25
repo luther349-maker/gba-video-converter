@@ -72,6 +72,9 @@ impl Resources {
         // Resource root: AppImage layout (usr/bin/app -> usr/share/gba-converter)
         // or development checkout (project root).
         let mut roots: Vec<PathBuf> = Vec::new();
+        // Windows portable zip keeps encoder/, python/, ffmpeg.exe and the
+        // firmware template beside the executable.
+        roots.push(exe_dir.clone());
         if let Some(prefix) = exe_dir.parent() {
             roots.push(prefix.join("share/gba-converter"));
         }
@@ -107,14 +110,21 @@ impl Resources {
         if let Ok(p) = env::var("GBA_PYTHON") {
             python_candidates.push(PathBuf::from(p));
         }
-        for name in ["python3.14", "python3", "python"] {
+        let exe_names: &[&str] = if cfg!(windows) {
+            &["python.exe", "python3.exe"]
+        } else {
+            &["python3.14", "python3", "python"]
+        };
+        for name in exe_names {
             let p = exe_dir.join(name);
             if p.is_file() {
                 python_candidates.push(p);
             }
         }
-        // AppImage: bundled standalone CPython tree at usr/share/gba-converter/python.
+        // Portable Windows bundle and AppImage standalone CPython trees.
         for rel in [
+            "python/python.exe",
+            "python/bin/python.exe",
             "python/bin/python3.12",
             "python/bin/python3",
             "python/bin/python",
@@ -125,15 +135,17 @@ impl Resources {
                 python_candidates.push(p);
             }
         }
-        for rel in [".venv/bin/python", "venv/bin/python", ".venv/bin/python3"] {
+        for rel in [
+            ".venv/Scripts/python.exe",
+            "venv/Scripts/python.exe",
+            ".venv/bin/python",
+            "venv/bin/python",
+            ".venv/bin/python3",
+        ] {
             let p = resource_root.join(rel);
             if p.is_file() {
                 python_candidates.push(p);
             }
-        }
-        let local_venv = PathBuf::from("/tmp/opencode/venv/bin/python");
-        if local_venv.is_file() {
-            python_candidates.push(local_venv);
         }
         for name in ["python3", "python"] {
             if let Some(p) = find_in_path(name) {
@@ -152,35 +164,21 @@ impl Resources {
              from source create .venv and install numpy and pillow."
                 .to_string()
         })?;
-        // AppImage's bundled Python lives in <prefix>/bin and its stdlib in <prefix>/lib/pythonX.Y.
-        let python_home = python
-            .parent()
-            .and_then(|p| p.parent())
-            .filter(|prefix| {
-                prefix.join("bin").is_dir()
-                    && fs::read_dir(prefix.join("lib"))
-                        .map(|it| {
-                            it.filter_map(Result::ok).any(|e| {
-                                let name = e.file_name();
-                                name.to_string_lossy().starts_with("python")
-                                    && e.path().join("encodings/__init__.py").is_file()
-                            })
-                        })
-                        .unwrap_or(false)
-            })
-            .map(Path::to_path_buf);
+        let python_home = detect_python_home(&python);
 
-        let bundled_bin = exe_dir.join("ffmpeg").is_file();
+        let ffmpeg_name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+        let ffprobe_name = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
+        let bundled_bin = exe_dir.join(ffmpeg_name).is_file();
         let bin_dir = if bundled_bin { Some(exe_dir.clone()) } else { None };
         let ffmpeg = if bundled_bin {
-            exe_dir.join("ffmpeg")
+            exe_dir.join(ffmpeg_name)
         } else {
-            PathBuf::from("ffmpeg")
+            PathBuf::from(ffmpeg_name)
         };
-        let ffprobe = if exe_dir.join("ffprobe").is_file() {
-            exe_dir.join("ffprobe")
+        let ffprobe = if exe_dir.join(ffprobe_name).is_file() {
+            exe_dir.join(ffprobe_name)
         } else {
-            PathBuf::from("ffprobe")
+            PathBuf::from(ffprobe_name)
         };
 
         let cross = env::var("GBA_CROSS").ok().or_else(|| {
@@ -224,12 +222,48 @@ impl Resources {
     }
 }
 
+fn detect_python_home(python: &Path) -> Option<PathBuf> {
+    let parent = python.parent()?;
+    let mut candidates = vec![parent.to_path_buf()];
+    if let Some(grandparent) = parent.parent() {
+        candidates.push(grandparent.to_path_buf());
+    }
+    for prefix in candidates {
+        // AppImage: <prefix>/bin/python with <prefix>/lib/pythonX.Y/encodings.
+        let lib = prefix.join("lib");
+        if lib.is_dir()
+            && fs::read_dir(&lib)
+                .map(|it| {
+                    it.filter_map(Result::ok).any(|e| {
+                        e.file_name().to_string_lossy().starts_with("python")
+                            && e.path().join("encodings/__init__.py").is_file()
+                    })
+                })
+                .unwrap_or(false)
+        {
+            return Some(prefix);
+        }
+        // Windows standalone CPython: <prefix>/python.exe with <prefix>/Lib/encodings.
+        if prefix.join("Lib/encodings/__init__.py").is_file() {
+            return Some(prefix);
+        }
+    }
+    None
+}
+
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let paths = env::var_os("PATH")?;
+    let extensions: &[&str] = if cfg!(windows) {
+        &["", ".exe", ".bat", ".cmd", ".com"]
+    } else {
+        &[""]
+    };
     for dir in env::split_paths(&paths) {
-        let p = dir.join(name);
-        if p.is_file() {
-            return Some(p);
+        for ext in extensions {
+            let p = dir.join(format!("{name}{ext}"));
+            if p.is_file() {
+                return Some(p);
+            }
         }
     }
     None
@@ -363,9 +397,16 @@ fn run_job(spec: &JobSpec, tx: &mpsc::Sender<WorkerMsg>, cancel: &Arc<AtomicBool
     }
     // Optional native CPU fast paths; vcodec.py falls back to pure Python if
     // this library is absent, so development builds work without it.
-    let fastlib = res.encoder_dir.join("libfastcodec.so");
+    let fastlib_name = if cfg!(windows) {
+        "fastcodec.dll"
+    } else if cfg!(target_os = "macos") {
+        "libfastcodec.dylib"
+    } else {
+        "libfastcodec.so"
+    };
+    let fastlib = res.encoder_dir.join(fastlib_name);
     if fastlib.is_file() {
-        fs::copy(&fastlib, runtime_encoder.join("libfastcodec.so"))
+        fs::copy(&fastlib, runtime_encoder.join(fastlib_name))
             .map_err(|e| format!("cannot copy {}: {e}", fastlib.display()))?;
     }
 
@@ -660,16 +701,26 @@ fn apply_python_env(cmd: &mut Command, res: &Resources, runtime_build: &Path) {
         .env("MKL_NUM_THREADS", "1")
         .env("NUMEXPR_NUM_THREADS", "1")
         .env("PYTHONUNBUFFERED", "1")
-        .env("PYTHONNOUSERSITE", "1");
+        .env("PYTHONNOUSERSITE", "1")
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8");
     if let Some(home) = &res.python_home {
         cmd.env("PYTHONHOME", home);
     }
     if let Some(t) = &res.template {
         cmd.env("GBA_FIRMWARE_TEMPLATE", t);
     }
-    let libgsm = res.resource_root.join("lib/libgsm.so.1");
-    if libgsm.is_file() {
-        cmd.env("GBA_LIBGSM", libgsm);
+    for rel in [
+        "lib/libgsm.so.1",
+        "lib/libgsm.dll",
+        "lib/gsm.dll",
+        "lib/libgsm.dylib",
+    ] {
+        let libgsm = res.resource_root.join(rel);
+        if libgsm.is_file() {
+            cmd.env("GBA_LIBGSM", libgsm);
+            break;
+        }
     }
 }
 

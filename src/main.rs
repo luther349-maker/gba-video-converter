@@ -10,6 +10,50 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::Duration;
 
+fn home_dir() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("HOME") {
+        let path = PathBuf::from(home);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let path = PathBuf::from(profile);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    match (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH")) {
+        (Some(drive), Some(rest)) => {
+            let path = PathBuf::from(format!(
+                "{}{}",
+                drive.to_string_lossy(),
+                rest.to_string_lossy()
+            ));
+            if path.is_dir() {
+                return Some(path);
+            }
+        }
+        _ => {}
+    }
+    None
+}
+
+fn default_browse_dir() -> PathBuf {
+    home_dir()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR.to_string()))
+}
+
+fn open_folder(path: &Path) {
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
@@ -184,11 +228,7 @@ impl FileBrowser {
             cancel: false,
         };
         if !b.dir.is_dir() {
-            b.dir = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_dir())
-                .or_else(|| std::env::current_dir().ok())
-                .unwrap_or_else(|| PathBuf::from("/"));
+            b.dir = default_browse_dir();
         }
         b.refresh();
         b
@@ -242,8 +282,8 @@ impl FileBrowser {
                 }
             }
             if ui.button("Home").clicked() {
-                if let Some(home) = std::env::var_os("HOME") {
-                    self.go_dir(PathBuf::from(home));
+                if let Some(home) = home_dir() {
+                    self.go_dir(home);
                 }
             }
             if self.target == BrowseTarget::OutputDir && ui.button("Select this folder").clicked() {
@@ -394,9 +434,7 @@ impl ConverterApp {
                 } else if !self.output_dir.trim().is_empty() {
                     PathBuf::from(self.output_dir.trim())
                 } else {
-                    std::env::var_os("HOME")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| PathBuf::from("."))
+                    default_browse_dir()
                 }
             }
             BrowseTarget::OutputDir => {
@@ -409,9 +447,7 @@ impl ConverterApp {
                         .map(Path::to_path_buf)
                         .unwrap_or_else(|| PathBuf::from("."))
                 } else {
-                    std::env::var_os("HOME")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| PathBuf::from("."))
+                    default_browse_dir()
                 }
             }
         };
@@ -687,7 +723,7 @@ impl eframe::App for ConverterApp {
                 ui.horizontal(|ui| {
                     if ui.button("Open output folder").clicked() {
                         if let Some(parent) = self.outputs.first().and_then(|p| p.parent()) {
-                            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+                            open_folder(parent);
                         }
                     }
                 });
