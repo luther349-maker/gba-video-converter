@@ -211,7 +211,8 @@ extraction, standalone CPython 3.12 with numpy/Pillow, and zip creation.
 `.github/workflows/windows.yml` runs that script on `windows-latest`, then
 smoke-tests Fast and Best conversions with the extracted zip and
 `tools/verify_pc.py`, uploads the zip artifact, and attaches it to `v*`
-GitHub releases.
+GitHub releases. `.github/workflows/linux.yml` builds and smoke-tests the
+AppImage on `ubuntu-latest` and attaches it to the same release.
 
 ## Best-mode performance notes
 

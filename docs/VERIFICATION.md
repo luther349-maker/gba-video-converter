@@ -77,6 +77,18 @@ The packaged executable uses the static MSVC CRT and the DLLs use static
 MinGW runtime libraries, so the zip is portable to clean Windows x86_64
 machines.
 
+## Linux AppImage CI
+
+`.github/workflows/linux.yml` builds the AppImage on `ubuntu-latest` with the
+bundled standalone Python and static ffmpeg, then runs the AppImage without
+FUSE (`APPIMAGE_EXTRACT_AND_RUN=1`) on a generated 4-second MP4:
+
+- Fast and Best conversions must produce exactly 33,554,432-byte ROMs;
+- `tools/verify_pc.py` must validate the GVX1 records, decoded video, GSM
+  audio, and stats for both ROMs;
+- stats must confirm native 240×160 dimensions and the `budget` /
+  `mixed_lambda` rate-control modes.
+
 ## Test results (native 240×160, cadence 4)
 
 - **Full 23.83-minute episode** (1280×720 source):

@@ -127,12 +127,14 @@ The Windows build is produced by GitHub Actions on `windows-latest`
 the Rust executable with a static CRT, native `fastcodec.dll` and
 `libgsm.dll`, downloads static ffmpeg/ffprobe and standalone CPython 3.12 with
 numpy/Pillow, runs smoke tests, uploads the zip as a workflow artifact, and
-attaches it to a release for `v*` tags.
+attaches it to a release for `v*` tags. The Linux AppImage is built and
+smoke-tested by [`.github/workflows/linux.yml`](.github/workflows/linux.yml)
+and attached to the same `v*` release.
 
-To build locally on Windows (Git Bash, Rust/MSVC, MinGW-w64 gcc, Python 3):
+To build locally on Windows (Git Bash, Rust/MSVC, MinGW-w64 UCRT64 gcc, Python 3):
 
 ```bash
-export PATH="/c/msys64/mingw64/bin:$PATH"
+export PATH="/c/msys64/ucrt64/bin:$PATH"
 PYTHON_TOOL=python MINGW_CC=gcc bash tools/build_windows.sh
 ```
 

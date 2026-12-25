@@ -1,0 +1,97 @@
+name: Linux portable build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Python (build helper and verifier)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgsm1 || sudo apt-get install -y libgsm1t64
+          python -m pip install --quiet numpy pillow
+
+      - name: Install standalone Python for bundling
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/uv" python install 3.12
+
+      - name: Build Linux AppImage
+        run: bash tools/build_appimage.sh
+
+      - name: Smoke-test AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf build/linux-test && mkdir -p build/linux-test
+          cd build/linux-test
+          APP="$PWD/../../dist/gba-video-converter-x86_64.AppImage"
+          chmod +x "$APP"
+          ../../build/appimage/AppDir/usr/bin/ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i testsrc2=size=320x240:rate=30:duration=4 \
+            -f lavfi -i sine=frequency=440:sample_rate=48000:duration=4 \
+            -c:v mpeg4 -q:v 4 -c:a aac -b:a 96k -shortest sample.mp4
+          APPIMAGE_EXTRACT_AND_RUN=1 "$APP" --cli -i sample.mp4 -o out_fast \
+            --title "LINUX FAST" --fast | tee fast.log
+          APPIMAGE_EXTRACT_AND_RUN=1 "$APP" --cli -i sample.mp4 -o out_best \
+            --title "LINUX BEST" --max-quality | tee best.log
+          test "$(stat -c %s out_fast/sample.gba)" = "33554432"
+          test "$(stat -c %s out_best/sample.gba)" = "33554432"
+          GBA_LIBGSM=/usr/lib/x86_64-linux-gnu/libgsm.so.1 \
+            python ../../../tools/verify_pc.py --rom out_fast/sample.gba --stats out_fast/sample.json
+          GBA_LIBGSM=/usr/lib/x86_64-linux-gnu/libgsm.so.1 \
+            python ../../../tools/verify_pc.py --rom out_best/sample.gba --stats out_best/sample.json
+          python - <<'PY'
+          import json
+          for name, mode in [("out_fast/sample.json", "budget"), ("out_best/sample.json", "mixed_lambda")]:
+              st = json.load(open(name))
+              assert st["rate_control"] == mode, (name, st["rate_control"])
+              assert st["width"] == 240 and st["height"] == 160
+              assert st["frames"] > 0 and st["audio"]["bytes"] > 0
+              assert st["psnr_db_vs_source"] > 10.0
+              print(name, st["frames"], "frames", st["rate_control"], f"{st['psnr_db_vs_source']:.2f} dB")
+          PY
+
+      - name: Upload Linux AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: gba-video-converter-linux-x86_64
+          path: dist/gba-video-converter-x86_64.AppImage
+          if-no-files-found: error
+
+      - name: Attach AppImage to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              break
+            fi
+            gh release create "$GITHUB_REF_NAME" \
+              --title "GBA Video Converter $GITHUB_REF_NAME" --generate-notes >/dev/null 2>&1 || true
+            sleep 3
+          done
+          gh release upload "$GITHUB_REF_NAME" dist/gba-video-converter-x86_64.AppImage --clobber

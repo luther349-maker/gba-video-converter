@@ -1,6 +1,6 @@
 [package]
 name = "gba-video-converter"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Simple GUI converter from video files to 32 MB GBA video ROMs"
 
