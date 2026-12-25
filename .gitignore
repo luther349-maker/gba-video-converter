@@ -1,0 +1,14 @@
+# Rust build output
+/target/
+
+# AppImage and encoder build output
+/build/
+/dist/
+/encoder/libfastcodec.so
+__pycache__/
+*.pyc
+*.pyo
+*.log
+
+# Generated ROMs, stats, and local media
+/out/
