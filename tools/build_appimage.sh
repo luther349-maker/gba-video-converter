@@ -76,8 +76,13 @@ fi
 PY_SRC="${PYTHON_STANDALONE:-}"
 if [ -z "$PY_SRC" ]; then
     for d in "$HOME"/.local/share/uv/python/cpython-3.12*-linux-x86_64-gnu; do
+        [ -e "$d/bin/python3.12" ] || continue
+        d="$(readlink -f "$d")"
         if [ -x "$d/bin/python3.12" ]; then PY_SRC="$d"; break; fi
     done
+fi
+if [ -n "$PY_SRC" ]; then
+    PY_SRC="$(readlink -f "$PY_SRC")"
 fi
 if [ -z "$PY_SRC" ] || [ ! -x "$PY_SRC/bin/python3.12" ]; then
     echo "Standalone Python 3.12 not found. Set PYTHON_STANDALONE=/path/to/python-build." >&2
@@ -86,7 +91,14 @@ if [ -z "$PY_SRC" ] || [ ! -x "$PY_SRC/bin/python3.12" ]; then
 fi
 PY_DST="$APPDIR/usr/share/gba-converter/python"
 rm -rf "$PY_DST"
-cp -a "$PY_SRC" "$PY_DST"
+mkdir -p "$PY_DST"
+# Copy directory contents rather than the directory itself so a uv-managed
+# Python symlink is dereferenced into a self-contained tree.
+cp -a "$PY_SRC/." "$PY_DST/"
+if [ -L "$PY_DST" ] || [ ! -x "$PY_DST/bin/python3.12" ]; then
+    echo "error: bundled Python is not a self-contained directory" >&2
+    exit 1
+fi
 if ! "$PY_DST/bin/python3.12" -c 'import numpy, PIL' >/dev/null 2>&1; then
     if command -v uv >/dev/null 2>&1; then
         uv pip install --break-system-packages --python "$PY_DST/bin/python3.12" numpy pillow
@@ -106,6 +118,14 @@ rm -rf \
     "$PY_DST/lib/python3.12/test" \
     "$PY_DST/lib/python3.12/site-packages/pip" \
     "$PY_DST"/lib/python3.12/site-packages/pip-*.dist-info
+
+# Guard against absolute symlinks that would point outside the AppImage on a
+# user's machine (for example a development Python interpreter path).
+if find "$APPDIR" -type l -lname '/*' | grep -q .; then
+    echo "error: AppDir contains absolute symlinks:" >&2
+    find "$APPDIR" -type l -lname '/*' >&2
+    exit 1
+fi
 
 # 5. Desktop integration, AppRun, icon.
 install -Dm644 "$ROOT/assets/gba-video-converter.png" "$APPDIR/gba-video-converter.png"

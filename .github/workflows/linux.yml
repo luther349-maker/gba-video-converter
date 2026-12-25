@@ -47,6 +47,11 @@ jobs:
           cd build/linux-test
           APP="$PWD/../../dist/gba-video-converter-x86_64.AppImage"
           chmod +x "$APP"
+          # Verify the AppImage really carries its own Python instead of a
+          # symlink into the runner's home directory.
+          "$APP" --appimage-extract >/dev/null
+          test -z "$(find squashfs-root -type l -lname '/*')"
+          rm -rf squashfs-root
           ../../build/appimage/AppDir/usr/bin/ffmpeg -hide_banner -loglevel error -y \
             -f lavfi -i testsrc2=size=320x240:rate=30:duration=4 \
             -f lavfi -i sine=frequency=440:sample_rate=48000:duration=4 \
