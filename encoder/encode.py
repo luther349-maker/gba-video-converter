@@ -430,6 +430,22 @@ def _prepare_gop_palette(task):
     return gi
 
 
+def close_memmaps(*objects) -> None:
+    """Close np.memmap handles so Windows can unlink temporary files."""
+    global _WORKER_FRAMES
+    all_objects = list(objects)
+    if _WORKER_FRAMES is not None:
+        all_objects.append(_WORKER_FRAMES)
+        _WORKER_FRAMES = None
+    for obj in all_objects:
+        mm = getattr(obj, "_mmap", None)
+        if mm is not None:
+            try:
+                mm.close()
+            except (BufferError, OSError, ValueError):
+                pass
+
+
 def _encode_multilambda(args, frames, frames_path: Path, n_frames: int, gops,
                         audio_bytes: int, total_video_budget: int, work: Path,
                         payload_dir: Path, t0: float, duration_s: float,
@@ -596,11 +612,12 @@ def _encode_multilambda(args, frames, frames_path: Path, n_frames: int, gops,
               f"PSNR {psnr:.2f} dB, stats: {stats_path}", flush=True)
 
     if not args.keep_temp:
+        close_memmaps(frames)
         for name in ("frames.rgb", "audio_resampled.s16", "audio_trim.s16",
                      "audio.gsm", "audio.raw"):
             try:
                 (work / name).unlink()
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
                 pass
     return 0
 
@@ -1049,10 +1066,11 @@ def main() -> int:
     stats_path.write_text(json.dumps(stats, indent=2))
 
     if not args.keep_temp:
+        close_memmaps(frames)
         for name in ("frames.rgb", "audio_resampled.s16", "audio_trim.s16", "audio.gsm", "audio.raw"):
             try:
                 (work / name).unlink()
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
                 pass
 
     print(f"done: {n_frames} frames, video {video_bytes} bytes "
