@@ -1,8 +1,10 @@
 # Architecture
 
 This document describes the ROM layout, the GVX1 video stream, audio timing,
-and the encoder pipeline. The Rust GUI/CLI and `src/pipeline.rs` orchestrate
-these components and handle input splitting.
+and the encoder pipeline. GVX1 is an all-new, purpose-built codec designed
+from scratch for the GBA's tile VRAM rather than an off-the-shelf format. The
+Rust GUI/CLI and `src/pipeline.rs` orchestrate these components and handle
+input splitting.
 
 ## Video path
 

@@ -7,6 +7,10 @@ native 240×160 video and GSM audio.
 
 ## Features
 
+- **All-new GVX1 video codec** — a custom, from-scratch tile codec built
+  specifically for the GBA's Mode 0 8bpp VRAM: per-GOP 256-colour palettes,
+  sparse tile updates, motion-copy ops, bit-packed intra tiles, and keyframe/
+  interframe records decoded directly into VRAM by the bundled firmware.
 - **Native 240×160 GBA video** — 1:1 pixels, no scaling or letterboxing for
   default center-cropped input; 30×20 tiles, 8×8 px, 256-colour palettes per
   GOP, Mode 0 8bpp BG2.
@@ -89,11 +93,12 @@ produce numbered `_partNN.gba` files instead. Each ROM is exactly 32 MiB.
 
 ## How it works
 
-The firmware plays GVX1 video streams from ROM using a tile-based codec
-designed for the GBA's VRAM, then decodes GSM audio in IWRAM and feeds the GBA
-DMA sound FIFO. The encoder extracts frames with ffmpeg, trains a 256-colour
-palette per GOP, spends the 32 MiB budget with Lagrangian rate-distortion
-tile coding, and splices the audio/video payloads into the prebuilt firmware.
+The firmware plays an all-new GVX1 video stream from ROM using a custom
+tile-based codec designed from scratch for the GBA's VRAM, then decodes GSM
+audio in IWRAM and feeds the GBA DMA sound FIFO. The encoder extracts frames
+with ffmpeg, trains a 256-colour palette per GOP, spends the 32 MiB budget
+with Lagrangian rate-distortion tile coding, and splices the audio/video
+payloads into the prebuilt firmware.
 
 Best mode runs 8 global-λ states through one shared GOP traversal. Palette
 quantization and intra-tile candidate search are computed once per frame and
