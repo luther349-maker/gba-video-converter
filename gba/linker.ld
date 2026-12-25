@@ -50,5 +50,7 @@ SECTIONS
         *(.comment)
         *(.note*)
         *(.ARM.attributes)
+        *(.ARM.exidx*)
+        *(.eh_frame*)
     }
 }

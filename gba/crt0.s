@@ -8,7 +8,7 @@ _start:
     ldr     sp, =0x03007F00
     ldr     r4, =__payload_header
     ldr     r3, [r4, #8]        /* audio_bytes */
-    add     r0, r4, #16         /* __audio_start */
+    add     r0, r4, #20         /* __audio_start */
     add     r0, r0, r3
     add     r0, r0, #3
     bic     r0, r0, #3

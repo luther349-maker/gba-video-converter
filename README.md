@@ -19,6 +19,11 @@ native 240×160 video and GSM audio.
 - **GSM 06.10 full-rate audio** — mono loudness-normalised audio at
   18,157.16 Hz input, played through DMA1/FIFO A with 2:1 interpolation at
   36,314.32 Hz.
+- **Classic GBA-style boot animation** — an original GVX1 wordmark flies in
+  with rainbow colours, settles to blue, shimmers pink-white, and fades to
+  white over the static magenta VIDEO caption, with an original two-phase
+  startup chime. Enabled by default; can be disabled in the GUI or with
+  `--no-boot`.
 - **Exactly 32 MiB per ROM** — every `.gba` is 33,554,432 bytes, padded with
   `0xFF`.
 - **Automatic splitting** — inputs longer than ~25 minutes become multiple
@@ -53,8 +58,8 @@ Keep the extracted folder together; the executable finds its bundled Python,
 ffmpeg, encoder scripts, firmware template, and native DLLs beside itself.
 
 The GUI has input/output pickers, an editable ROM title (12 ASCII characters
-max), Fast/Best selection, Convert/Cancel, live progress and logs, and a final
-summary.
+max), Fast/Best selection, a checkbox to enable or disable the GBA-style GVX1
+boot animation, Convert/Cancel, live progress and logs, and a final summary.
 
 ### Command line
 
@@ -86,6 +91,8 @@ Options:
 | `--title TEXT` | ROM title, up to 12 printable ASCII characters |
 | `--fast` | Fast single-pass encode |
 | `--max-quality` | Best 8-candidate mixed encode (default) |
+| `--boot` | Include the GVX1/VIDEO boot animation and chime (default) |
+| `--no-boot` | Skip the boot animation and start the video immediately |
 | `--help` | Show all options |
 
 Outputs go to `output_dir/<input-stem>.gba` and `.json` stats. Longer inputs
@@ -93,9 +100,11 @@ produce numbered `_partNN.gba` files instead. Each ROM is exactly 32 MiB.
 
 ## How it works
 
-The firmware plays an all-new GVX1 video stream from ROM using a custom
-tile-based codec designed from scratch for the GBA's VRAM, then decodes GSM
-audio in IWRAM and feeds the GBA DMA sound FIFO. The encoder extracts frames
+The firmware first shows an optional original GVX1/VIDEO boot animation and
+PSG startup chime (about 4.1 seconds, enabled by default), then plays an
+all-new GVX1 video stream from ROM using a custom tile-based codec designed
+from scratch for the GBA's VRAM, decodes GSM audio in IWRAM, and feeds the GBA
+DMA sound FIFO. The encoder extracts frames
 with ffmpeg, trains a 256-colour palette per GOP, spends the 32 MiB budget
 with Lagrangian rate-distortion tile coding, and splices the audio/video
 payloads into the prebuilt firmware.
@@ -187,8 +196,11 @@ Tools are included to check generated ROMs independently:
 The final build was tested on a full 23.83-minute episode (21,354 frames, 331
 GOPs, 33,554,432-byte ROM): PC verification passed including independent PSNR
 (32.28 dB), and a complete 86,000-display-frame mGBA run passed with 5/5 exact
-screenshots, matching GSM audio, and `audio_underruns=0`. Detailed results and
-commands are in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
+screenshots, matching GSM audio, and `audio_underruns=0`. Boot animation on/off
+builds are verified separately in Sim/headless captures (classic caption
+position, settled blue wordmark, chime timing, and immediate video start with
+`--no-boot`). Detailed results and commands are in
+[`docs/VERIFICATION.md`](docs/VERIFICATION.md).
 
 ## Repository layout
 

@@ -46,6 +46,7 @@ pub struct JobSpec {
     pub output_dir: PathBuf,
     pub title: String,
     pub max_quality: bool,
+    pub boot_animation: bool,
     pub resources: Resources,
 }
 
@@ -549,7 +550,8 @@ fn run_fast(
         .arg("--work")
         .arg(work)
         .arg("--stats")
-        .arg(stats_path);
+        .arg(stats_path)
+        .arg(if spec.boot_animation { "--boot" } else { "--no-boot" });
     add_template_args(&mut cmd, res);
     if let Some(s) = start {
         cmd.arg("--start").arg(format!("{s:.3}"));
@@ -624,7 +626,8 @@ fn run_max_quality(
         .arg(work.join("palettes"))
         .arg("--skip-build")
         .arg("--payload-dir")
-        .arg(runtime_build);
+        .arg(runtime_build)
+        .arg(if spec.boot_animation { "--boot" } else { "--no-boot" });
     if let Some(s) = start {
         cmd.arg("--start").arg(format!("{s:.3}"));
     }
@@ -670,7 +673,8 @@ fn run_max_quality(
         .arg("--reserve")
         .arg("32K")
         .arg("--title")
-        .arg(title);
+        .arg(title)
+        .arg(if spec.boot_animation { "--boot" } else { "--no-boot" });
     add_template_args(&mut cmd, res);
     let _ = tx.send(WorkerMsg::Progress {
         part: part_no,

@@ -16,6 +16,7 @@
 #include "gba.h"
 #include "gsm.h"
 #include "private.h"
+#include "boot.h"
 
 extern const u8 __payload_header[];
 
@@ -624,9 +625,10 @@ static IWRAM_FN u32 read_le32(const u8 *p)
 IWRAM_FN int main(void)
 {
     const u8 *hdr = __payload_header;
-    const u8 *audio_start_ptr = hdr + 16;
+    const u8 *audio_start_ptr = hdr + 20;
     u32 audio_len = read_le32(hdr + 8);
     u32 video_len = read_le32(hdr + 12);
+    u32 flags = read_le32(hdr + 16);
     const u8 *audio_end_ptr = audio_start_ptr + audio_len;
     const u8 *stream = (const u8 *)(((u32)audio_end_ptr + 3u) & ~3u);
     int has_audio = audio_len != 0;
@@ -636,6 +638,8 @@ IWRAM_FN int main(void)
     int i;
 
     (void)video_len;
+    if (flags & 1u)
+        boot_animation();
     init_display();
     init_audio();
 

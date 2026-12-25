@@ -12,10 +12,13 @@ from pathlib import Path
 
 MAGIC = b"GVXFIRM1"
 PAYLOAD_MAGIC = b"GVXPAY1\0"
+PAYLOAD_HEADER_BYTES = 20
+BOOT_FLAG = 1 << 0
 
 
-def payload_header(audio_len: int, video_len: int) -> bytes:
-    return PAYLOAD_MAGIC + struct.pack("<II", int(audio_len), int(video_len))
+def payload_header(audio_len: int, video_len: int, boot_animation: bool = True) -> bytes:
+    flags = BOOT_FLAG if boot_animation else 0
+    return PAYLOAD_MAGIC + struct.pack("<III", int(audio_len), int(video_len), flags)
 
 
 def load_template(path: str | Path) -> tuple[bytes, bytes, bytes]:
@@ -42,7 +45,8 @@ def align4(data: bytes) -> bytes:
 
 
 def pack_rom_from_template(template_path: str | Path, audio: bytes, video: bytes,
-                           title: str, rom_size: int, no_pad: bool = False) -> tuple[bytes, bytes, int]:
+                           title: str, rom_size: int, no_pad: bool = False,
+                           boot_animation: bool = True) -> tuple[bytes, bytes, int]:
     prefix, guard, suffix = load_template(template_path)
     if guard:
         raise RuntimeError("firmware template has unexpected guard bytes")
@@ -51,7 +55,7 @@ def pack_rom_from_template(template_path: str | Path, audio: bytes, video: bytes
     title_ascii = title.encode("ascii", "replace")[:12].ljust(12, b" ")
     prefix[0xA0:0xAC] = title_ascii
     prefix[0xBD] = (-(0x19 + sum(prefix[0xA0:0xBD]))) & 0xFF
-    raw = bytes(prefix) + payload_header(len(audio), len(video))
+    raw = bytes(prefix) + payload_header(len(audio), len(video), boot_animation)
     raw += audio
     raw += align4(raw)
     raw += video

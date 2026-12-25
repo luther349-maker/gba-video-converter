@@ -9,7 +9,8 @@ stats.
 
 - cartridge title, logo, and header checksum;
 - exact 32 MiB size and `0xFF` padding;
-- firmware template splice and payload header lengths;
+- firmware template splice and 20-byte payload header lengths/flags (including
+  the boot-animation flag);
 - stats consistency;
 - GSM frame count and decoded audio;
 - every GVX1 record through the PC `StreamDecoder`;
@@ -49,10 +50,15 @@ python tools/verify_mgba.py --rom out/video.gba --stats out/video.json \
 
 `verify_mgba.py` checks that:
 
-- every captured screenshot is pixel-exact (5-bit GBA RGB) against a
+- every captured video screenshot is pixel-exact (5-bit GBA RGB) against a
   PC-decoded stream frame, with a constant startup offset and cadence;
+- for boot-enabled ROMs, non-video screenshots are accepted only before the
+  earliest possible first video frame and must look like the white-background
+  boot animation; the boot animation delay is included in the offset;
 - captured audio aligns with the GSM payload's 2:1 interpolated FIFO
-  waveform, with consistent chunks and silence after the stream ends;
+  waveform, with consistent chunks and silence after the stream ends; for
+  boot-enabled ROMs the startup chime must be present and non-silent before
+  the video audio begins;
 - optional telemetry matches expected values (for example,
   `audio_underruns=0`).
 

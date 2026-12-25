@@ -18,6 +18,7 @@ import glob
 import json
 import os
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -59,12 +60,12 @@ def rom_payload(rom_path: Path, template_path: Path):
     assert len(rom) == 32 * 1024 * 1024
     off = len(prefix)
     assert rom[off:off + 8] == fw.PAYLOAD_MAGIC
-    audio_len = int.from_bytes(rom[off + 8:off + 12], "little")
-    video_len = int.from_bytes(rom[off + 12:off + 16], "little")
-    audio = rom[off + 16:off + 16 + audio_len]
-    vstart = (off + 16 + audio_len + 3) & ~3
+    audio_len, video_len, flags = struct.unpack_from("<III", rom, off + 8)
+    assert flags & ~fw.BOOT_FLAG == 0
+    audio = rom[off + fw.PAYLOAD_HEADER_BYTES:off + fw.PAYLOAD_HEADER_BYTES + audio_len]
+    vstart = (off + fw.PAYLOAD_HEADER_BYTES + audio_len + 3) & ~3
     video = rom[vstart:vstart + video_len]
-    return audio, video
+    return audio, video, bool(flags & fw.BOOT_FLAG)
 
 
 def main() -> int:
@@ -87,7 +88,10 @@ def main() -> int:
     fpv = vc.FRAMES_PER_VIDEO
     nframes = int(st["frames"])
     assert st.get("width") == vc.W == 240 and st.get("height") == vc.H == 160
-    audio, video = rom_payload(rom_path, Path(args.template))
+    audio, video, boot_animation = rom_payload(rom_path, Path(args.template))
+    if "boot_animation" in st:
+        assert bool(st["boot_animation"]) == boot_animation, \
+            (st["boot_animation"], boot_animation)
 
     # ---- video screenshots -------------------------------------------------
     shot_files = {}
@@ -100,7 +104,9 @@ def main() -> int:
     print(f"video: {len(shot_files)} screenshots, {nframes} PC frames @ {fpv} display frames each "
           f"({vc.VIDEO_FPS_NUM / vc.VIDEO_FPS_DEN:.4f} fps)")
 
-    MAX_START = 120  # allow up to 2 s of power-on/VBlank startup delay
+    # Allow for the boot animation plus power-on/VBlank startup delay when the
+    # ROM enables it; boot-off builds should start within ~2 s.
+    MAX_START = 420 if boot_animation else 120
     needed = set()
     for f in shot_files:
         base = f // fpv
@@ -123,6 +129,7 @@ def main() -> int:
 
     allowed_O = np.ones(MAX_START + 1, dtype=bool)
     matches_log = []
+    boot_shots = []
     for f in sorted(shot_files):
         raw = np.fromfile(shot_files[f], dtype="<u4").reshape(vc.H, vc.W)
         m5 = np.ascontiguousarray(np.stack([
@@ -148,6 +155,9 @@ def main() -> int:
                 if mae < best[0]:
                     best = (mae, i)
         if not exact:
+            if boot_animation:
+                boot_shots.append((f, raw, best))
+                continue
             raise AssertionError(f"display frame {f}: no exact PC frame match near {base} "
                                  f"(best MAE {best[0]:.4f} at frame {best[1]})")
         matches_log.append((f, exact))
@@ -164,12 +174,32 @@ def main() -> int:
                     shot_ok[lo_o:hi_o + 1] = True
         allowed_O &= shot_ok
 
+    if not matches_log:
+        raise AssertionError("no screenshot matched a PC video frame; "
+                             f"unmatched: {[f for f, _, _ in boot_shots][:10]}")
     valid_O = np.flatnonzero(allowed_O)
     if len(valid_O) == 0:
         raise AssertionError("screenshots do not fit a constant cadence/startup offset; "
                              f"sample matches: {matches_log[:10]}")
-    print(f"video exact: {len(matches_log)}/{len(matches_log)} screenshots match PC frames; "
-          f"cadence {fpv} verified; startup offset O in [{valid_O[0]}, {valid_O[-1]}] display frames")
+    if boot_shots:
+        # Screenshots without a PC-frame match can only belong to the boot
+        # animation, so they must all precede the earliest possible first
+        # video frame.
+        earliest_video = int(valid_O[0])
+        late = [(f, best) for f, _, best in boot_shots if f >= earliest_video]
+        if late:
+            f, best = late[0]
+            raise AssertionError(f"display frame {f}: no exact PC frame match near {f // fpv} "
+                                 f"(best MAE {best[0]:.4f} at frame {best[1]}); "
+                                 f"video cannot start before display frame {earliest_video}")
+        for f, raw, _ in boot_shots:
+            mean = float(raw.mean())
+            assert mean > 60.0, f"boot screenshot {f} is unexpectedly dark (mean {mean:.1f})"
+        print(f"boot animation: {len(boot_shots)} screenshot(s) before video start: "
+              f"{[f for f, _, _ in boot_shots]}")
+    print(f"video exact: {len(matches_log)}/{len(matches_log)} video screenshots match PC frames; "
+          f"cadence {fpv} verified; startup offset O in [{valid_O[0]}, {valid_O[-1]}] display frames"
+          + (" (includes boot animation)" if boot_animation else ""))
     for f, exact in matches_log[:3] + (matches_log[-2:] if len(matches_log) > 3 else []):
         print(f"  display {f:5d} -> PC frame {exact[0]} (exact matches {exact[:4]})")
 
@@ -212,7 +242,11 @@ def main() -> int:
             ref_n_s = max(0.1, min(1.0, exp_sec - ref_s - 0.05))
         ref_n = int(ref_n_s * SR)
         rr_head = resample(int(ref_s * SR), ref_n)
-        search_len = min(len(L), int((ref_s + 2.5) * SR))
+        if boot_animation:
+            # Leave room for the boot animation/chime before video audio.
+            search_len = min(len(L), int((ref_s + ref_n_s + 4.75) * SR))
+        else:
+            search_len = min(len(L), int((ref_s + 2.5) * SR))
         a = L[:search_len].copy()
         a -= a.mean()
         b = rr_head - rr_head.mean()
@@ -221,16 +255,20 @@ def main() -> int:
         max_lag = max(0, len(a) - len(b))
         if max_lag == 0:
             raise SystemExit("audio capture too short for alignment")
-        # The stream must be silent before playback starts, so the alignment
-        # offset cannot lie after the first non-silent capture sample.  Limiting
-        # the search this way also disambiguates periodic test tones whose
-        # cross-correlation has many near-equal peaks.
-        nz = np.flatnonzero(np.abs(L) > 4)
-        first_nz = int(nz[0]) if len(nz) else 0
-        max_off = min(first_nz + 64, max_lag - int(ref_s * SR))
+        lo_lag = int(ref_s * SR)
+        if boot_animation:
+            max_off = max(0, max_lag - lo_lag)
+        else:
+            # With no boot chime the stream must be silent before playback
+            # starts, so the alignment offset cannot lie after the first
+            # non-silent capture sample.  Limiting the search this way also
+            # disambiguates periodic test tones whose cross-correlation has
+            # many near-equal peaks.
+            nz = np.flatnonzero(np.abs(L) > 4)
+            first_nz = int(nz[0]) if len(nz) else 0
+            max_off = min(first_nz + 64, max_lag - lo_lag)
         if max_off < 0:
             max_off = 0
-        lo_lag = int(ref_s * SR)
         idx = lo_lag + int(np.argmax(cc[lo_lag:lo_lag + max_off + 1]))
         best = (-2.0, None)
         for lag in range(max(lo_lag, idx - 48), min(lo_lag + max_off, idx + 48) + 1):
@@ -247,6 +285,12 @@ def main() -> int:
         assert off is not None and best_c > 0.80, f"audio alignment failed (corr {best_c:.3f})"
         print(f"audio alignment: startup offset {off} samples ({off / SR:.4f} s), "
               f"reference corr {best_c:.4f}")
+        if boot_animation:
+            pre = L[:max(0, off - int(0.03 * SR))]
+            assert len(pre) and np.abs(pre).max() > 256, \
+                "boot animation enabled but no chime was captured before video audio"
+            print(f"boot chime: peak {int(np.abs(pre).max())} before video audio, "
+                  f"{np.count_nonzero(np.abs(pre) > 4) / SR:.3f} s non-silent")
 
         ref_cap_len = int(len(e) / Fout * SR)
         avail = min(len(L) - off, ref_cap_len)

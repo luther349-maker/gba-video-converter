@@ -9,13 +9,14 @@ OBJCOPY := $(CROSS)objcopy
 FRAMES_PER_VIDEO ?= 5
 
 CFLAGS  := -mcpu=arm7tdmi -marm -O2 -ffreestanding -fno-builtin -fno-strict-aliasing \
-           -fno-pic -fno-pie -Wall -Wextra -Wno-unused-parameter -Igba/gsm \
+           -fno-pic -fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
+           -Wall -Wextra -Wno-unused-parameter -Igba/gsm \
            -DFRAMES_PER_VIDEO=$(FRAMES_PER_VIDEO)
 ASFLAGS := -mcpu=arm7tdmi -marm
 LDFLAGS := -T gba/linker.ld -nostdlib -Wl,-Map=build/gba.map
 
 BUILD := build
-OBJS  := $(BUILD)/header.o $(BUILD)/crt0.o $(BUILD)/main.o $(BUILD)/gsmcode.o $(BUILD)/data.o
+OBJS  := $(BUILD)/header.o $(BUILD)/crt0.o $(BUILD)/main.o $(BUILD)/boot.o $(BUILD)/gsmcode.o $(BUILD)/data.o
 
 .PHONY: all clean
 
@@ -33,7 +34,10 @@ $(BUILD)/crt0.o: gba/crt0.s | $(BUILD)
 $(BUILD)/data.o: gba/data.s $(BUILD)/payload_header.bin $(BUILD)/audio.bin $(BUILD)/video.bin | $(BUILD)
 	$(CC) $(ASFLAGS) -c $< -o $@
 
-$(BUILD)/main.o: gba/main.c gba/gba.h | $(BUILD)
+$(BUILD)/main.o: gba/main.c gba/gba.h gba/boot.h | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/boot.o: gba/boot.c gba/boot.h gba/boot_font.h gba/gba.h | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/gsmcode.o: gba/gsm/gsmcode.c gba/gsm/gsm.h gba/gsm/private.h | $(BUILD)

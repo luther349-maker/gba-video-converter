@@ -12,6 +12,7 @@ import ctypes
 import json
 import math
 import os
+import struct
 import sys
 from pathlib import Path
 
@@ -97,9 +98,13 @@ def main() -> int:
     assert not guard_t, "template has unexpected guard bytes"
     hdr_off = len(prefix_t)
     assert rom[hdr_off:hdr_off + 8] == fw.PAYLOAD_MAGIC, "payload magic mismatch"
-    audio_len, video_len = int.from_bytes(rom[hdr_off + 8:hdr_off + 12], "little"), \
-        int.from_bytes(rom[hdr_off + 12:hdr_off + 16], "little")
-    audio_start = hdr_off + 16
+    audio_len, video_len, flags = struct.unpack_from("<III", rom, hdr_off + 8)
+    assert flags & ~fw.BOOT_FLAG == 0, f"unknown payload flags {flags:#x}"
+    boot_animation = bool(flags & fw.BOOT_FLAG)
+    if "boot_animation" in st:
+        assert bool(st["boot_animation"]) == boot_animation, \
+            (st["boot_animation"], boot_animation)
+    audio_start = hdr_off + fw.PAYLOAD_HEADER_BYTES
     video_start = (audio_start + audio_len + 3) & ~3
     video_end = video_start + video_len
     suffix_start = (video_end + 3) & ~3
@@ -118,7 +123,8 @@ def main() -> int:
     exp_prefix[0xBD] = (-(0x19 + sum(exp_prefix[0xA0:0xBD]))) & 0xFF
     assert rom[:hdr_off] == bytes(exp_prefix), "firmware prefix mismatch"
     print(f"layout prefix={len(prefix_t)} audio={audio_len} video={video_len} "
-          f"suffix={len(suffix_t)} raw={raw_end} code={raw_end - audio_len - video_len}")
+          f"suffix={len(suffix_t)} raw={raw_end} code={raw_end - audio_len - video_len} "
+          f"boot={'on' if boot_animation else 'off'}")
 
     # Stats consistency.
     assert st["video_bytes"] == video_len

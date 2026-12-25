@@ -122,6 +122,10 @@ def main() -> int:
     ap.add_argument("--rom-size", type=parse_size, default=parse_size("32M"))
     ap.add_argument("--reserve", type=parse_size, default=parse_size("32K"))
     ap.add_argument("--title", default="GBA VIDEO")
+    ap.add_argument("--boot", dest="boot_animation", action="store_true", default=True,
+                    help="include the GVX1/VIDEO boot animation and startup chime (default)")
+    ap.add_argument("--no-boot", dest="boot_animation", action="store_false",
+                    help="skip the boot animation and start the video immediately")
     ap.add_argument("--payload-dir", default=str(ROOT / "build"))
     ap.add_argument("--cross", default=os.environ.get("CROSS", "arm-none-eabi-"))
     ap.add_argument("--firmware-template", default=os.environ.get("GBA_FIRMWARE_TEMPLATE"),
@@ -230,7 +234,7 @@ def main() -> int:
     if not args.skip_build and payload_dir.resolve() != (ROOT / "build").resolve():
         ap.error("--payload-dir must be build/ unless --skip-build is used")
     (payload_dir / "audio.bin").write_bytes(audio)
-    (payload_dir / "payload_header.bin").write_bytes(fw.payload_header(len(audio), 0))
+    (payload_dir / "payload_header.bin").write_bytes(fw.payload_header(len(audio), 0, args.boot_animation))
     video = bytearray()
     combined_gops = []
     key_bytes_total = 0
@@ -253,7 +257,7 @@ def main() -> int:
     if len(video) > total_video_budget:
         raise RuntimeError(f"mixed stream over budget: {len(video)} > {total_video_budget}")
     (payload_dir / "video.bin").write_bytes(video)
-    (payload_dir / "payload_header.bin").write_bytes(fw.payload_header(len(audio), len(video)))
+    (payload_dir / "payload_header.bin").write_bytes(fw.payload_header(len(audio), len(video), args.boot_animation))
     op_counts, kinds = parse_video_stats(bytes(video), frames)
 
     stats = {
@@ -280,6 +284,7 @@ def main() -> int:
         "normal_avg_bytes": normal_used / max(1, frames - ng),
         "key_budget_target": ref["key_budget_target"],
         "rate_control": "mixed_lambda",
+        "boot_animation": bool(args.boot_animation),
         "lambda": None,
         "mix_candidates": [
             {"lambda": c["stats"].get("lambda"), "stats": os.path.abspath(c["path"]),
@@ -305,7 +310,7 @@ def main() -> int:
         if args.firmware_template:
             raw, rom, code_bytes = fw.pack_rom_from_template(
                 args.firmware_template, audio, bytes(video), args.title,
-                args.rom_size, args.no_pad)
+                args.rom_size, args.no_pad, args.boot_animation)
             (build / "gba.raw.gba").write_bytes(raw)
             out_path.write_bytes(rom)
             rom_bytes = len(rom)

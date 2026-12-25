@@ -108,6 +108,7 @@ fn run_cli(args: &[String]) -> i32 {
     let mut output = String::new();
     let mut title = String::new();
     let mut max_quality = true;
+    let mut boot_animation = true;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -132,9 +133,11 @@ fn run_cli(args: &[String]) -> i32 {
             }
             "--fast" => max_quality = false,
             "--max-quality" => max_quality = true,
+            "--boot" => boot_animation = true,
+            "--no-boot" => boot_animation = false,
             "-h" | "--help" => {
                 println!(
-                    "Usage: gba-video-converter [--cli -i INPUT -o OUTPUT_DIR [--title TITLE] [--fast|--max-quality]]\n\
+                    "Usage: gba-video-converter [--cli -i INPUT -o OUTPUT_DIR [--title TITLE] [--fast|--max-quality] [--boot|--no-boot]]\n\
                      With no arguments, starts the GUI."
                 );
                 return 0;
@@ -167,6 +170,7 @@ fn run_cli(args: &[String]) -> i32 {
         output_dir: PathBuf::from(&output),
         title: pipeline::sanitize_title(&title, &fallback_title),
         max_quality,
+        boot_animation,
         resources,
     };
     let (tx, rx) = mpsc::channel();
@@ -408,6 +412,7 @@ struct ConverterApp {
     output_dir: String,
     title: String,
     max_quality: bool,
+    boot_animation: bool,
     running: bool,
     status: String,
     progress: f32,
@@ -431,6 +436,7 @@ impl ConverterApp {
             output_dir: String::new(),
             title: String::new(),
             max_quality: true,
+            boot_animation: true,
             running: false,
             status,
             progress: 0.0,
@@ -566,6 +572,7 @@ impl ConverterApp {
             output_dir,
             title,
             max_quality: self.max_quality,
+            boot_animation: self.boot_animation,
             resources: res,
         };
         let (tx, rx) = mpsc::channel();
@@ -781,6 +788,19 @@ impl eframe::App for ConverterApp {
                                 RichText::new(
                                     "Encodes in a single quick pass. Good for previews or \
                                      slower computers.",
+                                )
+                                .small()
+                                .weak(),
+                            );
+                            ui.add_space(8.0);
+                            ui.checkbox(
+                                &mut self.boot_animation,
+                                RichText::new("GBA-style GVX1 boot animation and chime").strong(),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Shows the original GVX1 / VIDEO startup animation and \
+                                     plays the startup chime before the video.",
                                 )
                                 .small()
                                 .weak(),

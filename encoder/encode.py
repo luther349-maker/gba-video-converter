@@ -654,6 +654,10 @@ def main() -> int:
     ap.add_argument("--local-ry", type=int, default=3, help="per-tile motion search radius y")
     ap.add_argument("--no-global-motion", action="store_true", help="disable global pan vectors")
     ap.add_argument("--no-audio", action="store_true", help="omit audio (silent ROM)")
+    ap.add_argument("--boot", dest="boot_animation", action="store_true", default=True,
+                    help="include the GVX1/VIDEO boot animation and startup chime (default)")
+    ap.add_argument("--no-boot", dest="boot_animation", action="store_false",
+                    help="skip the boot animation and start the video immediately")
     ap.add_argument("--aspect", choices=("crop", "letterbox", "stretch"), default="crop",
                     help="how to fit non-3:2 sources to the GBA canvas: crop to fill (default), "
                          "letterbox, or stretch")
@@ -750,7 +754,7 @@ def main() -> int:
         audio = extract_audio(args.input, work, args.start, args.duration, n_frames, args.no_audio)
     audio_bytes = len(audio)
     (payload_dir / "audio.bin").write_bytes(audio)
-    (payload_dir / "payload_header.bin").write_bytes(fw.payload_header(audio_bytes, 0))
+    (payload_dir / "payload_header.bin").write_bytes(fw.payload_header(audio_bytes, 0, args.boot_animation))
 
     print("[3/5] scene detection and GOP palettes", flush=True)
     gops, mad, n_cuts, n_forced = detect_gops(frames, n_frames, args.cut_mad, args.min_gop, args.max_gop)
@@ -979,7 +983,7 @@ def main() -> int:
     if video_bytes > total_video_budget and not args.allow_overrun:
         raise RuntimeError(f"internal budget overrun: video {video_bytes} > budget {total_video_budget}")
     (payload_dir / "video.bin").write_bytes(video)
-    (payload_dir / "payload_header.bin").write_bytes(fw.payload_header(audio_bytes, len(video)))
+    (payload_dir / "payload_header.bin").write_bytes(fw.payload_header(audio_bytes, len(video), args.boot_animation))
 
     mse = mse_sum / max(1, sample_count)
     psnr = 10.0 * math.log10((255.0 * 255.0) / max(mse, 1e-12))
@@ -1018,6 +1022,7 @@ def main() -> int:
         "normal_avg_bytes": normal_used / max(1, normal_count),
         "key_budget_target": args.key_budget,
         "rate_control": "lambda" if args.lam is not None else "budget",
+        "boot_animation": bool(args.boot_animation),
         "lambda": args.lam,
         "over_budget": video_bytes > total_video_budget,
         "avg_record_bytes": (video_bytes - 1) / n_frames,
@@ -1037,7 +1042,7 @@ def main() -> int:
         if args.firmware_template:
             raw, rom, code_bytes = fw.pack_rom_from_template(
                 args.firmware_template, audio, bytes(video), args.title,
-                args.rom_size, args.no_pad)
+                args.rom_size, args.no_pad, args.boot_animation)
             (build / "gba.raw.gba").write_bytes(raw)
             out_path.write_bytes(rom)
             rom_bytes = len(rom)

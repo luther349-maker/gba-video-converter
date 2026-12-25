@@ -28,8 +28,10 @@ def main() -> int:
         raise SystemExit("payload header not found in raw firmware")
     if raw.find(PAYLOAD_MAGIC, hdr + 1) >= 0:
         raise SystemExit("payload header magic is not unique")
-    audio_len, video_len = struct.unpack_from("<II", raw, hdr + 8)
-    audio_start = hdr + 16
+    audio_len, video_len, flags = struct.unpack_from("<III", raw, hdr + 8)
+    if flags & ~1:
+        raise SystemExit(f"unexpected payload flags 0x{flags:x}")
+    audio_start = hdr + 20
     video_start = (audio_start + audio_len + 3) & ~3
     suffix_start = (video_start + video_len + 3) & ~3
     if suffix_start > len(raw):
