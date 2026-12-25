@@ -54,6 +54,36 @@ fn open_folder(path: &Path) {
     let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
+/// Turn encoder stage names into short, plain-language progress text.
+fn friendly_stage(stage: &str) -> String {
+    let lower = stage.to_ascii_lowercase();
+    if lower.contains("extracting video") {
+        "Reading video frames".to_string()
+    } else if lower.contains("extracting gsm")
+        || (lower.contains("audio") && lower.contains("extract"))
+    {
+        "Preparing audio".to_string()
+    } else if lower.contains("scene detection") || lower.contains("palettes") {
+        "Analyzing colors and scenes".to_string()
+    } else if lower.contains("mixing all lambda") {
+        "Choosing the best result and building the ROM".to_string()
+    } else if lower.contains("encoding frames") {
+        if lower.contains("best") || lower.contains("lambda") {
+            "Encoding video (comparing quality levels)".to_string()
+        } else {
+            "Encoding video".to_string()
+        }
+    } else if lower.contains("building gba rom") || lower.contains("finalizing") {
+        "Building the GBA ROM".to_string()
+    } else if lower.contains("starting") {
+        "Starting".to_string()
+    } else if lower.contains("done") {
+        "Finishing".to_string()
+    } else {
+        stage.to_string()
+    }
+}
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
@@ -61,8 +91,8 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([780.0, 680.0])
-            .with_min_inner_size([620.0, 520.0])
+            .with_inner_size([840.0, 720.0])
+            .with_min_inner_size([640.0, 520.0])
             .with_title("GBA Video Converter"),
         ..Default::default()
     };
@@ -266,16 +296,25 @@ impl FileBrowser {
     }
 
     fn show(&mut self, ui: &mut egui::Ui) -> BrowserAction {
-        let title = match self.target {
-            BrowseTarget::InputFile => "Choose input video",
-            BrowseTarget::OutputDir => "Choose output folder",
+        let (title, hint) = match self.target {
+            BrowseTarget::InputFile => (
+                "Choose your video",
+                "Click a folder to open it, or click a video file to select it.",
+            ),
+            BrowseTarget::OutputDir => (
+                "Choose where to save the ROMs",
+                "Open the folder you want, then click “Use this folder”.",
+            ),
         };
         ui.heading(title);
-        ui.add_space(4.0);
+        ui.label(RichText::new(hint).weak());
+        ui.add_space(6.0);
 
-        let mut select_here = false;
         ui.horizontal(|ui| {
-            if ui.button("Up").clicked() {
+            if ui
+                .add_enabled(self.dir.parent().is_some(), egui::Button::new("Up one level"))
+                .clicked()
+            {
                 if let Some(parent) = self.dir.parent() {
                     let parent = parent.to_path_buf();
                     self.go_dir(parent);
@@ -286,19 +325,12 @@ impl FileBrowser {
                     self.go_dir(home);
                 }
             }
-            if self.target == BrowseTarget::OutputDir && ui.button("Select this folder").clicked() {
-                select_here = true;
-            }
         });
-        if select_here {
-            self.done = true;
-            return BrowserAction::Chosen(self.dir.clone());
-        }
         ui.horizontal(|ui| {
-            ui.label("Folder:");
+            ui.label("Location:");
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.path_text)
-                    .desired_width(ui.available_width() - 70.0),
+                    .desired_width((ui.available_width() - 64.0).max(160.0)),
             );
             let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if enter || ui.button("Go").clicked() {
@@ -306,7 +338,7 @@ impl FileBrowser {
                 if p.is_dir() {
                     self.go_dir(p);
                 } else {
-                    self.error = Some("Not a folder".to_string());
+                    self.error = Some("That folder does not exist.".to_string());
                 }
             }
         });
@@ -317,33 +349,28 @@ impl FileBrowser {
         let mut nav: Option<PathBuf> = None;
         let mut choose: Option<PathBuf> = None;
         egui::ScrollArea::vertical()
-            .max_height(360.0)
+            .max_height(340.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if self.dir.parent().is_some() {
-                    if ui.selectable_label(false, ".. (parent)").clicked() {
-                        nav = self.dir.parent().map(Path::to_path_buf);
-                    }
+                if self.entries.is_empty() && self.error.is_none() {
+                    ui.label(RichText::new("This folder is empty.").weak());
                 }
                 for entry in &self.entries {
                     if entry.is_dir {
                         if ui
-                            .selectable_label(false, format!("[DIR]  {}", entry.name))
+                            .selectable_label(false, format!("Folder   {}/", entry.name))
                             .clicked()
                         {
                             nav = Some(entry.path.clone());
                         }
                     } else if self.target == BrowseTarget::InputFile {
-                        if ui
-                            .selectable_label(false, format!("       {}", entry.name))
-                            .clicked()
-                        {
+                        if ui.selectable_label(false, &entry.name).clicked() {
                             choose = Some(entry.path.clone());
                         }
                     } else {
                         let _ = ui.add_enabled(
                             false,
-                            egui::Label::new(format!("       {}", entry.name)),
+                            egui::Label::new(RichText::new(&entry.name).weak()),
                         );
                     }
                 }
@@ -363,7 +390,10 @@ impl FileBrowser {
                 self.done = true;
             }
             if self.target == BrowseTarget::OutputDir {
-                if ui.button("Use current folder").clicked() {
+                if ui
+                    .add(egui::Button::new(RichText::new("Use this folder").strong()))
+                    .clicked()
+                {
                     self.done = true;
                     action = BrowserAction::Chosen(self.dir.clone());
                 }
@@ -393,10 +423,7 @@ impl ConverterApp {
     fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let resources = Resources::discover();
         let status = match &resources {
-            Ok(r) => format!(
-                "Ready. Python: {}. Maximum 25 minutes per ROM; longer videos split automatically.",
-                r.python.display()
-            ),
+            Ok(_) => "Ready to convert.".to_string(),
             Err(e) => format!("Setup error: {e}"),
         };
         Self {
@@ -460,10 +487,14 @@ impl ConverterApp {
         };
         let mut open = true;
         let mut action = BrowserAction::None;
-        egui::Window::new("Browse")
+        let window_title = match browser.target {
+            BrowseTarget::InputFile => "Select input video",
+            BrowseTarget::OutputDir => "Select output folder",
+        };
+        egui::Window::new(window_title)
             .collapsible(false)
             .resizable(true)
-            .default_width(560.0)
+            .default_width(580.0)
             .open(&mut open)
             .show(ctx, |ui| {
                 action = browser.show(ui);
@@ -574,24 +605,24 @@ impl ConverterApp {
                     let overall =
                         ((part.saturating_sub(1)) as f32 + pass_frac) / parts.max(1) as f32;
                     self.progress = overall.clamp(0.0, 1.0);
-                    self.status = format!(
-                        "ROM {}/{} | {} ({:.0}%)",
-                        part,
-                        parts,
-                        stage,
-                        overall * 100.0
-                    );
+                    let stage = friendly_stage(&stage);
+                    self.status = if parts > 1 {
+                        format!("Part {part} of {parts}: {stage}")
+                    } else {
+                        stage
+                    };
                 }
                 WorkerMsg::Finished { outputs, cancelled } => {
                     self.running = false;
                     self.cancel = None;
                     if cancelled {
-                        self.status = "Cancelled.".to_string();
+                        self.status = "Conversion cancelled.".to_string();
                         self.push_log("Cancelled.".to_string());
                     } else {
                         self.progress = 1.0;
                         self.outputs = outputs.clone();
-                        self.status = format!("Done! Created {} ROM(s).", outputs.len());
+                        let noun = if outputs.len() == 1 { "ROM" } else { "ROMs" };
+                        self.status = format!("Finished — created {} {noun}.", outputs.len());
                         for o in &outputs {
                             self.push_log(format!("Output: {}", o.display()));
                         }
@@ -617,143 +648,285 @@ impl eframe::App for ConverterApp {
         self.poll_worker(&ctx);
         let mut start_clicked = false;
         let mut cancel_clicked = false;
+        let mut pick_input = false;
+        let mut pick_output = false;
+        let resources_ok = self.resources.is_ok();
 
         egui::CentralPanel::default().show(root, |ui| {
-            ui.heading("GBA Video Converter");
-            ui.label(
-                "Convert any video into one or more 32 MB Game Boy Advance ROMs. \
-                 Video is encoded at native 240×160 (1:1, no upscaling) with GSM audio; \
-                 videos longer than 25 minutes are split into multiple ROMs.",
-            );
-            ui.add_space(8.0);
-
-            egui::Grid::new("paths")
-                .num_columns(3)
-                .spacing([8.0, 8.0])
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.label("Input video:");
-                    ui.add_enabled(
-                        !self.running,
-                        egui::TextEdit::singleline(&mut self.input_path)
-                            .desired_width(480.0)
-                            .hint_text("/path/to/video.mp4"),
+                    ui.add_space(4.0);
+                    ui.heading(RichText::new("GBA Video Converter").size(26.0).strong());
+                    ui.label(
+                        RichText::new(
+                            "Turn any video into one or more 32 MB Game Boy Advance ROMs \
+                             with native 240×160 picture and GSM sound.",
+                        )
+                        .size(14.0),
                     );
-                    if ui.add_enabled(!self.running, egui::Button::new("Browse...")).clicked() {
-                        self.open_browser(BrowseTarget::InputFile);
-                    }
-                    ui.end_row();
+                    ui.add_space(12.0);
 
-                    ui.label("Output folder:");
-                    ui.add_enabled(
-                        !self.running,
-                        egui::TextEdit::singleline(&mut self.output_dir)
-                            .desired_width(480.0)
-                            .hint_text("folder for .gba files"),
-                    );
-                    if ui.add_enabled(!self.running, egui::Button::new("Browse...")).clicked() {
-                        self.open_browser(BrowseTarget::OutputDir);
-                    }
-                    ui.end_row();
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("1. Choose your video").strong().size(15.0));
+                        ui.label(
+                            RichText::new(
+                                "Pick any video file your computer can play — MP4, MKV, MOV, \
+                                 WebM, and more.",
+                            )
+                            .small()
+                            .weak(),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let button_width = 92.0;
+                            let field_width =
+                                (ui.available_width() - button_width - 10.0).max(160.0);
+                            ui.add_enabled_ui(!self.running, |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.input_path)
+                                        .desired_width(field_width)
+                                        .hint_text("No video selected yet"),
+                                );
+                                if ui.button("Browse…").clicked() {
+                                    pick_input = true;
+                                }
+                            });
+                        });
+                    });
 
-                    ui.label("ROM title:");
-                    ui.add_enabled(
-                        !self.running,
-                        egui::TextEdit::singleline(&mut self.title)
-                            .desired_width(160.0)
-                            .char_limit(12)
-                            .hint_text("up to 12 chars"),
-                    );
-                    ui.label("Written in the cart header (ASCII, max 12 chars).");
-                    ui.end_row();
-                });
+                    ui.add_space(8.0);
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new("2. Output folder and ROM title")
+                                .strong()
+                                .size(15.0),
+                        );
+                        ui.add_space(6.0);
+                        ui.label("Output folder");
+                        ui.horizontal(|ui| {
+                            let button_width = 92.0;
+                            let field_width =
+                                (ui.available_width() - button_width - 10.0).max(160.0);
+                            ui.add_enabled_ui(!self.running, |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.output_dir)
+                                        .desired_width(field_width)
+                                        .hint_text("Folder where the .gba files will be saved"),
+                                );
+                                if ui.button("Browse…").clicked() {
+                                    pick_output = true;
+                                }
+                            });
+                        });
+                        ui.label(
+                            RichText::new("The finished .gba ROM files are saved here.")
+                                .small()
+                                .weak(),
+                        );
 
-            ui.add_space(4.0);
-            ui.add_enabled(
-                !self.running,
-                egui::Checkbox::new(
-                    &mut self.max_quality,
-                    "Maximum quality (8-pass λ mix, much slower)",
-                ),
-            )
-            .on_hover_text(
-                "On: encodes eight quality candidates and mixes them per GOP for the best PSNR. \
-                 Off: single-pass automatically budgeted encode (faster, lower quality).",
-            );
-            ui.label(
-                "Fixed settings: 32 MB cartridge, 14.93 fps, native 240×160 canvas, GSM audio, \
-                 up to 25:00 per ROM (split into _part01.gba, _part02.gba, ... when longer).",
-            );
-            if let Err(e) = &self.resources {
-                ui.colored_label(Color32::from_rgb(220, 70, 70), format!("Setup error: {e}"));
-            }
-
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let can_start = !self.running && !self.input_path.trim().is_empty();
-                if ui
-                    .add_enabled(can_start, egui::Button::new("Convert to GBA ROM"))
-                    .clicked()
-                {
-                    start_clicked = true;
-                }
-                if self.running {
-                    if ui.button("Cancel").clicked() {
-                        cancel_clicked = true;
-                    }
-                }
-            });
-
-            ui.add_space(8.0);
-            ui.add(
-                egui::ProgressBar::new(self.progress)
-                    .show_percentage()
-                    .text(self.status.clone()),
-            );
-            if !self.outputs.is_empty() && !self.running {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "Created {}:",
-                        if self.outputs.len() == 1 { "ROM" } else { "ROMs" }
-                    ));
-                    for o in &self.outputs {
-                        ui.label(RichText::new(o.display().to_string()).strong());
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if ui.button("Open output folder").clicked() {
-                        if let Some(parent) = self.outputs.first().and_then(|p| p.parent()) {
-                            open_folder(parent);
-                        }
-                    }
-                });
-            }
-
-            ui.add_space(8.0);
-            ui.label("Log:");
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("log_scroll")
-                    .max_height(210.0)
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        let text = self.logs.iter().cloned().collect::<Vec<_>>().join("\n");
-                        ui.add(
-                            egui::Label::new(RichText::new(text).monospace().size(11.0))
-                                .wrap_mode(egui::TextWrapMode::Extend),
+                        ui.add_space(8.0);
+                        ui.label("ROM title");
+                        ui.horizontal(|ui| {
+                            ui.add_enabled(
+                                !self.running,
+                                egui::TextEdit::singleline(&mut self.title)
+                                    .desired_width(200.0)
+                                    .char_limit(12)
+                                    .hint_text("Up to 12 characters"),
+                            );
+                            let count = self.title.chars().count();
+                            ui.label(
+                                RichText::new(format!("{count}/12 characters")).small().weak(),
+                            );
+                        });
+                        ui.label(
+                            RichText::new(
+                                "Shown in the GBA menu. Letters, numbers, and basic \
+                                 punctuation work best.",
+                            )
+                            .small()
+                            .weak(),
                         );
                     });
-            });
+
+                    ui.add_space(8.0);
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("3. Choose quality").strong().size(15.0));
+                        ui.add_space(2.0);
+                        ui.add_enabled_ui(!self.running, |ui| {
+                            ui.radio_value(
+                                &mut self.max_quality,
+                                true,
+                                RichText::new("Best quality (recommended)").strong(),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Compares 8 quality levels and picks the best result for \
+                                     each part. Takes longer.",
+                                )
+                                .small()
+                                .weak(),
+                            );
+                            ui.add_space(4.0);
+                            ui.radio_value(
+                                &mut self.max_quality,
+                                false,
+                                RichText::new("Fast").strong(),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Encodes in a single quick pass. Good for previews or \
+                                     slower computers.",
+                                )
+                                .small()
+                                .weak(),
+                            );
+                        });
+                    });
+
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Every GBA ROM:").strong());
+                    ui.indent("fixed_info", |ui| {
+                        ui.label("• is exactly 32 MB and works in emulators and flash carts");
+                        ui.label(
+                            "• plays at 240×160 pixels, 14.93 frames per second, with GSM audio",
+                        );
+                        ui.label(
+                            "• holds about 25 minutes; longer videos become _part01.gba, \
+                             _part02.gba, and so on",
+                        );
+                    });
+
+                    if let Err(e) = &self.resources {
+                        ui.add_space(6.0);
+                        ui.colored_label(
+                            Color32::from_rgb(220, 70, 70),
+                            format!("Setup error: {e}"),
+                        );
+                    }
+
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        let can_start = !self.running
+                            && resources_ok
+                            && !self.input_path.trim().is_empty();
+                        let convert = egui::Button::new(
+                            RichText::new("Convert to GBA ROM").strong(),
+                        )
+                        .min_size(egui::vec2(210.0, 36.0));
+                        if ui.add_enabled(can_start, convert).clicked() {
+                            start_clicked = true;
+                        }
+                        if self.running {
+                            let cancel = egui::Button::new("Cancel")
+                                .min_size(egui::vec2(96.0, 36.0));
+                            if ui.add(cancel).clicked() {
+                                cancel_clicked = true;
+                            }
+                        } else if !resources_ok {
+                            ui.label(RichText::new("Converter tools are missing.").weak());
+                        } else if self.input_path.trim().is_empty() {
+                            ui.label(RichText::new("Start by choosing a video above.").weak());
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    ui.add(
+                        egui::ProgressBar::new(self.progress)
+                            .show_percentage()
+                            .text(self.status.clone())
+                            .animate(self.running),
+                    );
+
+                    if !self.outputs.is_empty() && !self.running {
+                        ui.add_space(10.0);
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let noun = if self.outputs.len() == 1 { "ROM" } else { "ROMs" };
+                            ui.label(
+                                RichText::new(format!(
+                                    "Finished — created {} {noun}",
+                                    self.outputs.len()
+                                ))
+                                .strong()
+                                .size(15.0),
+                            );
+                            ui.add_space(4.0);
+                            for o in &self.outputs {
+                                ui.label(
+                                    RichText::new(o.display().to_string()).monospace(),
+                                );
+                            }
+                            ui.add_space(6.0);
+                            if ui.button("Open output folder").clicked() {
+                                if let Some(parent) =
+                                    self.outputs.first().and_then(|p| p.parent())
+                                {
+                                    open_folder(parent);
+                                }
+                            }
+                        });
+                    }
+
+                    ui.add_space(10.0);
+                    egui::CollapsingHeader::new(RichText::new("Technical log").strong())
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            egui::Frame::group(ui.style()).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                egui::ScrollArea::vertical()
+                                    .id_salt("log_scroll")
+                                    .max_height(170.0)
+                                    .auto_shrink([false, false])
+                                    .stick_to_bottom(true)
+                                    .show(ui, |ui| {
+                                        if self.logs.is_empty() {
+                                            ui.label(
+                                                RichText::new(
+                                                    "Detailed progress messages will appear here.",
+                                                )
+                                                .weak(),
+                                            );
+                                        } else {
+                                            let text = self
+                                                .logs
+                                                .iter()
+                                                .cloned()
+                                                .collect::<Vec<_>>()
+                                                .join("\n");
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(text)
+                                                        .monospace()
+                                                        .size(11.0),
+                                                )
+                                                .wrap_mode(egui::TextWrapMode::Extend),
+                                            );
+                                        }
+                                    });
+                            });
+                        });
+                    ui.add_space(8.0);
+                });
         });
 
+        if pick_input {
+            self.open_browser(BrowseTarget::InputFile);
+        }
+        if pick_output {
+            self.open_browser(BrowseTarget::OutputDir);
+        }
         if start_clicked {
             self.start_convert();
         }
         if cancel_clicked {
             if let Some(c) = &self.cancel {
                 c.store(true, Ordering::Relaxed);
-                self.status = "Cancelling...".to_string();
+                self.status = "Cancelling…".to_string();
             }
         }
         self.show_browser(&ctx);
